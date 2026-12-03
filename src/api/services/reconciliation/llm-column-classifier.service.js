@@ -9,10 +9,16 @@ const __dirname = path.resolve();
 
 const ENTITY_TYPES = {
   PERSON: true,
-  PLACE: true,
+  LOCATION: true,
   ORGANIZATION: true,
   EVENT: true,
+  WORK_OF_ART: true,
+  CONSUMER_GOOD: true,
+  ADDRESS: true,
   OTHER: true,
+  PHONE_NUMBER: true,
+  PRICE: true,
+  UNKNOWN: true,
 };
 const LITERAL_TYPES = { NUMBER: true, DATE: true, STRING: true };
 
@@ -128,11 +134,11 @@ class LLMColumnClassifierService {
 
     return latin1Safe(`
 You are given a set of table columns with sample cell values. For each column, classify its semantic type (NER-like)
-using the following allowed NER types only: PERSON, PLACE, ORGANIZATION, EVENT, OTHER, NUMBER, DATE, STRING.
+using the following allowed NER types only: PERSON, LOCATION, ORGANIZATION, EVENT, WORK_OF_ART, CONSUMER_GOOD, ADDRESS, OTHER, PHONE_NUMBER, PRICE, UNKNOWN, NUMBER, DATE, STRING.
 
 Then, for each column, also provide a "kind" value which must be one of: "entity", "literal", "unknown".
 The mapping rules are:
-- If NER is one of PERSON, PLACE, ORGANIZATION, EVENT, OTHER -> kind should be "entity"
+- If NER is one of PERSON, LOCATION, ORGANIZATION, EVENT, WORK_OF_ART, CONSUMER_GOOD, ADDRESS, OTHER, PHONE_NUMBER, PRICE, UNKNOWN -> kind should be "entity"
 - If NER is one of NUMBER, DATE, STRING -> kind should be "literal"
 - Otherwise -> kind should be "unknown"
 
@@ -146,15 +152,33 @@ Important:
     "name": "PERSON",
     "birthdate": "DATE",
     "salary": "NUMBER",
-    "city": "PLACE",
-    "achievement_event": "EVENT"
+    "city": "LOCATION",
+    "achievement_event": "EVENT",
+    "company": "ORGANIZATION",
+    "artwork": "WORK_OF_ART",
+    "product": "CONSUMER_GOOD",
+    "address": "ADDRESS",
+    "phone_number": "PHONE_NUMBER",
+    "price": "PRICE",
+    "notes": "STRING",
+    "misc": "OTHER",
+    "unclassified": "UNKNOWN"
   },
   "kind_classification": {
     "name": "entity",
     "birthdate": "literal",
     "salary": "literal",
     "city": "entity",
-    "achievement_event": entity
+    "achievement_event": entity,
+    "company": "entity",
+    "artwork": "entity",
+    "product": "entity",
+    "address": "entity",
+    "phone_number": "entity",
+    "price": "entity",
+    "notes": "literal",
+    "misc": "entity",
+    "unclassified": "entity"
   }
 }
 
