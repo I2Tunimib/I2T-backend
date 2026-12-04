@@ -12,9 +12,9 @@ const router = Router();
  *   - name: Tables
  *     description: Table CRUD, export, compliance, and dependencies
  *   - name: Dataset ACL
- *     description: Dataset-level access control (viewers, editors, visibility)
+ *     description: Dataset-level access control (viewers, editors)
  *   - name: Table ACL
- *     description: Table-level access control (viewers, editors, visibility)
+ *     description: Table-level access control (viewers, editors, inherit/restricted)
  *   - name: Operations
  *     description: Operation log management (downstream deps, redo, delete)
  *   - name: Table Locks
@@ -147,6 +147,35 @@ router.get("/:idDataset", asyncMiddleware(DatasetsController.getOneDataset));
  *         description: Unauthorized
  */
 router.post("/", asyncMiddleware(DatasetsController.addDataset));
+
+/**
+ * @swagger
+ * /dataset/{idDataset}:
+ *   put:
+ *     summary: Update a dataset's metadata (e.g. name)
+ *     tags: [Datasets]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/idDataset'
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               name:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Updated dataset object
+ *       401:
+ *         description: Unauthorized — must be dataset owner or editor
+ *       404:
+ *         description: Dataset not found
+ */
+router.put("/:idDataset", asyncMiddleware(DatasetsController.updateDataset));
 
 /**
  * @swagger
@@ -543,6 +572,125 @@ router.get(
 );
 
 // ---------------------------------------------------------------------------
+// Policy Engine
+// ---------------------------------------------------------------------------
+
+
+/**
+ * @swagger
+ * /dataset/{idDataset}/table/{idTable}/evaluate:
+ *   post:
+ *     summary: Evaluate an ODRL policy against the State of the World (SotW)
+ *     description: >
+ *       Evaluates an ODRL policy (JSON-LD) against the State of the World (CSV)
+ *       and returns compliance status along with any rows violating permissions or prohibitions.
+ *     tags: [Tables]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/idDataset'
+ *       - $ref: '#/components/parameters/idTable'
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [policy, sotw]
+ *             properties:
+ *               policy:
+ *                 type: string
+ *                 description: ODRL policy serialized as a JSON-LD string
+ *               sotw:
+ *                 type: string
+ *                 description: State of the World serialized as a CSV string
+ *     responses:
+ *       200:
+ *         description: Policy evaluation result
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 valid:
+ *                   type: boolean
+ *                   description: Whether the State of the World is compliant with the policy
+ *                 rows_violating_permissions:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                   description: Rows that violated defined permissions
+ *                 rows_violating_prohibitions:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                   description: Rows that violated defined prohibitions
+ *       400:
+ *         description: Missing or malformed policy / SotW input
+ *       401:
+ *         description: Unauthorized
+ *       404:
+ *         description: Dataset or table not found
+ */
+router.post(
+  "/:idDataset/table/:idTable/evaluate",
+  asyncMiddleware(DatasetsController.evaluatePolicyOnSotw)
+);
+
+/**
+ * @swagger
+ * /dataset/{idDataset}/table/{idTable}/validate:
+ *   post:
+ *     summary: Validate an ODRL policy using SHACL shapes
+ *     description: >
+ *       Validates the structural correctness of an ODRL policy
+ *       for the specified table against SHACL validation rules.
+ *     tags: [Tables]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/idDataset'
+ *       - $ref: '#/components/parameters/idTable'
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [policy]
+ *             properties:
+ *               policy:
+ *                 type: string
+ *                 description: ODRL policy serialized as a JSON-LD string
+ *     responses:
+ *       200:
+ *         description: SHACL validation report
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 conforms:
+ *                   type: boolean
+ *                   description: Whether the policy conforms to the SHACL shapes
+ *                 results:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                   description: Detailed SHACL validation violations or warnings
+ *       400:
+ *         description: Missing or invalid policy payload
+ *       401:
+ *         description: Unauthorized
+ *       404:
+ *         description: Dataset or table not found
+ */
+router.post(
+  "/:idDataset/table/:idTable/validate",
+  asyncMiddleware(DatasetsController.shaclPolicyValidator)
+);
+
+// ---------------------------------------------------------------------------
 // Operations
 // ---------------------------------------------------------------------------
 
@@ -655,6 +803,76 @@ router.post(
 router.delete(
   "/:idDataset/table/:idTable/operation/:opId",
   asyncMiddleware(DatasetsController.deleteOperation),
+);
+
+/**
+ * @swagger
+/dataset/{idDataset}/table/{idTable}/operation/{opId}/step:
+ *   delete:
+ *     summary: Remove a single operation from the log (no cascade)
+ *     description: >
+ *       Removes only the given operation from the log, with no downstream
+ *       deletion and no re-reconciliation. Intended for the toolbar's Undo,
+ *       which has already reverted the local table state — this just keeps
+ *       the backend operation log in sync.
+ *     tags: [Operations]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/idDataset'
+ *       - $ref: '#/components/parameters/idTable'
+ *       - $ref: '#/components/parameters/opId'
+ *     responses:
+ *       200:
+ *         description: Deleted operation ID and updated dependency graph
+ *       401:
+ *         description: Unauthorized
+ *       423:
+ *         description: Table locked by another user
+ */
+router.delete(
+  "/:idDataset/table/:idTable/operation/:opId/step",
+  asyncMiddleware(DatasetsController.removeLoggedOperation),
+);
+
+/**
+ * @swagger
+/dataset/{idDataset}/table/{idTable}/operation/restore:
+ *   post:
+ *     summary: Restore a previously removed operation to the log
+ *     description: >
+ *       Re-appends the given operation record to the log with a fresh
+ *       opNumber/timestamp but the same id. Intended for the toolbar's Redo,
+ *       mirroring a prior Undo-triggered removal.
+ *     tags: [Operations]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/idDataset'
+ *       - $ref: '#/components/parameters/idTable'
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [operation]
+ *             properties:
+ *               operation:
+ *                 type: object
+ *     responses:
+ *       200:
+ *         description: Restored operation record and updated dependency graph
+ *       400:
+ *         description: Missing operation to restore
+ *       401:
+ *         description: Unauthorized
+ *       423:
+ *         description: Table locked by another user
+ */
+router.post(
+  "/:idDataset/table/:idTable/operation/restore",
+  asyncMiddleware(DatasetsController.restoreLoggedOperation),
 );
 
 // ---------------------------------------------------------------------------
@@ -770,38 +988,6 @@ router.post("/:idDataset/acl", asyncMiddleware(DatasetsController.addAclUser));
 router.delete(
   "/:idDataset/acl",
   asyncMiddleware(DatasetsController.removeAclUser),
-);
-
-/**
- * @swagger
-/dataset/{idDataset}/acl/visibility:
- *   post:
- *     summary: Set dataset visibility
- *     tags: [Dataset ACL]
- *     security:
- *       - bearerAuth: []
- *     parameters:
- *       - $ref: '#/components/parameters/idDataset'
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required: [visibility]
- *             properties:
- *               visibility:
- *                 type: string
- *                 enum: [public, private]
- *     responses:
- *       200:
- *         description: Updated dataset
- *       401:
- *         description: Unauthorized
- */
-router.post(
-  "/:idDataset/acl/visibility",
-  asyncMiddleware(DatasetsController.setVisibility),
 );
 
 // ---------------------------------------------------------------------------
@@ -926,7 +1112,7 @@ router.delete(
  * @swagger
 /dataset/{idDataset}/table/{idTable}/acl/visibility:
  *   post:
- *     summary: Set table-level visibility
+ *     summary: Toggle a table between inheriting the dataset ACL and its own ACL
  *     tags: [Table ACL]
  *     security:
  *       - bearerAuth: []
@@ -943,7 +1129,11 @@ router.delete(
  *             properties:
  *               visibility:
  *                 type: string
- *                 enum: [public, private]
+ *                 nullable: true
+ *                 enum: [restricted, inherit, null]
+ *                 description: >
+ *                   `restricted` = table keeps its own viewers/editors;
+ *                   `inherit`/`null` = table follows the dataset ACL.
  *     responses:
  *       200:
  *         description: Updated table metadata
